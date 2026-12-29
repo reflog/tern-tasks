@@ -30,7 +30,7 @@ Run these in a Tern pane; tasks belong to the pane in `$TERN_PANE`.
 
 | Command | Does |
 | --- | --- |
-| `tern-tasks run NAME 'COMMAND'` | Starts `COMMAND` (a bash string) as task `NAME`, opens the Tasks pane if it isn't open, and prints the log path |
+| `tern-tasks run [--timeout 30m] NAME 'COMMAND'` | Starts `COMMAND` (a bash string) as task `NAME`, opens the Tasks pane if it isn't open, and prints the log path. With `--timeout` the task is stopped once it has run that long (SIGTERM, SIGKILL after 10 s); its status reads `timed out` and its exit status is the signal's (143, or 137 after SIGKILL) |
 | `tern-tasks wait [--timeout 600s] NAME` | Waits for `NAME` to exit and exits with its status; 124 when the timeout passes first, 125 when the task was lost |
 | `tern-tasks stop NAME` | Sends SIGTERM to the task's process group, then SIGKILL after 10 s |
 | `tern-tasks rm [-f] NAME` | Deletes the task's files and its tab (`-f` stops it first) |
@@ -38,7 +38,7 @@ Run these in a Tern pane; tasks belong to the pane in `$TERN_PANE`.
 | `tern-tasks ls` | Lists the pane's tasks |
 
 ```sh
-log=$(tern-tasks run tests 'go test ./...')
+log=$(tern-tasks run --timeout 15m tests 'go test ./...')
 tern-tasks wait --timeout 10m tests
 tail -n 50 "$log"
 tern-tasks rm tests

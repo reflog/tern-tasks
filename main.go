@@ -13,7 +13,10 @@ import (
 )
 
 const usage = `usage:
-  tern-tasks run NAME COMMAND     start COMMAND (a bash string) as task NAME; prints its log path
+  tern-tasks run [--timeout DURATION] NAME COMMAND
+                                  start COMMAND (a bash string) as task NAME; prints its log path.
+                                  With --timeout it is stopped once it has run DURATION (SIGTERM,
+                                  SIGKILL after 10 s) and its status shows "timed out"
   tern-tasks wait [--timeout DURATION] NAME
                                   wait for NAME to exit (DURATION like 600s or 10m); exits with
                                   its status, 124 on timeout, 125 when the task was lost
@@ -50,7 +53,7 @@ func dispatch(args []string) (int, error) {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	timeout := fs.Duration("timeout", 0, "")
 	force := fs.Bool("f", false, "")
-	if cmd != "run" && cmd != "_supervise" && cmd != "view" {
+	if cmd != "_supervise" && cmd != "view" {
 		if err := fs.Parse(args); err != nil {
 			return 2, nil
 		}
@@ -68,10 +71,17 @@ func dispatch(args []string) (int, error) {
 		if err := need(2); err != nil {
 			return 2, err
 		}
+		if *force {
+			fmt.Fprint(os.Stderr, usage)
+			return 2, errUsage
+		}
+		if *timeout < 0 {
+			return 2, fmt.Errorf("negative --timeout %s", *timeout)
+		}
 		if err := checkName(args[0]); err != nil {
 			return 2, err
 		}
-		return 0, runTask(args[0], args[1])
+		return 0, runTask(args[0], args[1], *timeout)
 	case "_supervise":
 		if err := need(2); err != nil {
 			return 2, err
@@ -95,7 +105,7 @@ func dispatch(args []string) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		if err := stop(s, args[0], 10*time.Second); err != nil {
+		if err := stop(s, args[0], stopGrace); err != nil {
 			return 1, err
 		}
 		t, err := s.load(args[0])
@@ -120,7 +130,7 @@ func dispatch(args []string) (int, error) {
 			if !*force {
 				return 1, fmt.Errorf("task %q is still running: stop it, or rm -f", t.Name)
 			}
-			if err := stop(s, t.Name, 10*time.Second); err != nil {
+			if err := stop(s, t.Name, stopGrace); err != nil {
 				return 1, err
 			}
 		}
@@ -180,7 +190,11 @@ func wait(name string, timeout time.Duration) (int, error) {
 		}
 		switch t.state {
 		case exited:
-			fmt.Printf("%s exited %d after %s\n", t.Name, t.code, clock(t.took()))
+			if t.TimedOut {
+				fmt.Printf("%s timed out after %s (exit %d)\n", t.Name, clock(t.took()), t.code)
+			} else {
+				fmt.Printf("%s exited %d after %s\n", t.Name, t.code, clock(t.took()))
+			}
 			return t.code, nil
 		case lost:
 			fmt.Printf("%s was lost: its supervisor is gone and it left no exit status\n", t.Name)

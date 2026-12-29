@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -25,8 +26,9 @@ func devNull() (*os.File, error) { return os.OpenFile(os.DevNull, os.O_RDWR, 0) 
 
 // runTask starts cmd as task name of the calling pane, detached from the
 // caller, opens the pane's Tasks viewer if it isn't open, and prints the
-// task's log path.
-func runTask(name, cmd string) error {
+// task's log path. A positive timeout stops the task once it has run that
+// long.
+func runTask(name, cmd string, timeout time.Duration) error {
 	pane, err := ownerPane()
 	if err != nil {
 		return err
@@ -51,7 +53,7 @@ func runTask(name, cmd string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeJSON(s.metaPath(name), meta{Name: name, Cmd: cmd, Cwd: cwd, Started: time.Now()}); err != nil {
+	if err := writeJSON(s.metaPath(name), meta{Name: name, Cmd: cmd, Cwd: cwd, Started: time.Now(), Timeout: timeout}); err != nil {
 		return err
 	}
 	// The log exists from the start, so the caller can read it at once.
@@ -86,7 +88,8 @@ func runTask(name, cmd string) error {
 }
 
 // supervise runs task name's command with its output in the log, and
-// writes its exit status when it ends.
+// writes its exit status when it ends. Past its timeout it stops the
+// command's process group the way stop does.
 func supervise(dir, name string) error {
 	s := store{dir}
 	m, err := s.readMeta(name)
@@ -117,7 +120,30 @@ func supervise(dir, name string) error {
 	if err := writeJSON(s.metaPath(name), m); err != nil {
 		fmt.Fprintln(logf, "tern-tasks:", err)
 	}
+	var timedOut atomic.Bool
+	done := make(chan struct{})
+	if m.Timeout > 0 {
+		pgid := c.Process.Pid
+		timer := time.AfterFunc(m.Timeout, func() {
+			timedOut.Store(true)
+			fmt.Fprintf(logf, "\ntern-tasks: timed out after %s, stopping\n", m.Timeout)
+			_ = syscall.Kill(-pgid, syscall.SIGTERM)
+			select {
+			case <-done:
+			case <-time.After(stopGrace):
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			}
+		})
+		defer timer.Stop()
+	}
 	_ = c.Wait()
+	close(done)
+	if timedOut.Load() {
+		m.TimedOut = true
+		if err := writeJSON(s.metaPath(name), m); err != nil {
+			fmt.Fprintln(logf, "tern-tasks:", err)
+		}
+	}
 	code := 1
 	if ws, ok := c.ProcessState.Sys().(syscall.WaitStatus); ok {
 		if ws.Signaled() {

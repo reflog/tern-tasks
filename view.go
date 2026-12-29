@@ -340,9 +340,13 @@ func (v *viewer) dock(t *task, live int, tabs ui.Tabs, on func(func()) func(), r
 	}
 	if t != nil {
 		tone, _ := look(*t)
+		took := clock(t.took())
+		if t.live() && t.Timeout > 0 {
+			took += " of " + clock(t.Timeout)
+		}
 		children = append(children, ui.Text{Common: ui.Common{Key: "status"}, Spans: []ui.Span{
 			{T: t.status(), S: string(tone)},
-			{T: " · " + clock(t.took()) + " · ", S: "muted"},
+			{T: " · " + took + " · ", S: "muted"},
 			{T: t.Cmd, S: "mono"},
 		}})
 	}

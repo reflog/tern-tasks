@@ -26,6 +26,11 @@ type meta struct {
 	SupPID int `json:"sup_pid,omitempty"`
 	// PGID is the command's process group.
 	PGID int `json:"pgid,omitempty"`
+	// Timeout is how long the command may run before the supervisor stops
+	// it; 0 means no limit.
+	Timeout time.Duration `json:"timeout,omitempty"`
+	// TimedOut is set when the supervisor stopped the command at Timeout.
+	TimedOut bool `json:"timed_out,omitempty"`
 }
 
 type state int
@@ -42,6 +47,9 @@ const (
 // startGrace is how long a task may go without a supervisor pid before it
 // counts as lost.
 const startGrace = 10 * time.Second
+
+// stopGrace is how long a stopped task gets between SIGTERM and SIGKILL.
+const stopGrace = 10 * time.Second
 
 type task struct {
 	meta
@@ -272,6 +280,9 @@ func (t task) status() string {
 	case running:
 		return "running"
 	case exited:
+		if t.TimedOut {
+			return "timed out"
+		}
 		return "exited " + strconv.Itoa(t.code)
 	default:
 		return "lost"
